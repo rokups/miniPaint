@@ -3,7 +3,7 @@ import config from './../../config.js';
 import Base_tools_class from './../../core/base-tools.js';
 import Helper_class from './../../libs/helpers.js';
 
-const tools = ['pencil', 'brush', 'blur', 'fill'];
+const tools = ['brush', 'pencil', 'fill', 'blur'];
 // Color grid, one array for each row. All rows have the same length.
 const palette = [
 	['#000000', '#808080', '#ffffff', '#8b4513'],
