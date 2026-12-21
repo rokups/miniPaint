@@ -31,6 +31,10 @@ class View_kids_mode_class {
 				element.className = '';
 			}
 		}, { capture: true });
+		// Bubble phase: this runs after the tool handlers on document.
+		for (const name of ['mouseup', 'touchend']) {
+			window.addEventListener(name, () => setTimeout(() => this.merge_stroke(), 0));
+		}
 		document.addEventListener('fullscreenchange', () => {
 			if (this.active && !document.fullscreenElement) {
 				this.set_mode(false);
@@ -60,8 +64,45 @@ class View_kids_mode_class {
 		else if (!on && document.fullscreenElement) {
 			document.exitFullscreen();
 		}
+		if (on) {
+			this.ensure_base();
+		}
 		// Wait for the layout change, then fit the canvas.
 		requestAnimationFrame(() => this.fit());
+	}
+
+	// White full-canvas image layer. All painting ends up in this layer.
+	base_params() {
+		const canvas = document.createElement('canvas');
+		canvas.width = config.WIDTH;
+		canvas.height = config.HEIGHT;
+		const ctx = canvas.getContext('2d');
+		ctx.fillStyle = '#ffffff';
+		ctx.fillRect(0, 0, canvas.width, canvas.height);
+		return {
+			type: 'image', name: 'Background', data: canvas.toDataURL('image/png'),
+			x: 0, y: 0, width: canvas.width, height: canvas.height,
+		};
+	}
+
+	ensure_base() {
+		if (config.layer.type == null) {
+			app.State.do_action(new app.Actions.Insert_layer_action(this.base_params()));
+		}
+	}
+
+	// Merge the finished brush or pencil stroke layer into the layer under it.
+	merge_stroke() {
+		const layer = config.layer;
+		if (!this.active || !layer || !['brush', 'pencil'].includes(layer.type)
+			|| layer.type != config.TOOL.name || layer.status == 'draft' || config.layers.length < 2) {
+			return;
+		}
+		// After an undo, a merge would drop the redo steps. Wait for the next stroke.
+		if (app.State.action_history_index < app.State.action_history.length) {
+			return;
+		}
+		app.GUI.modules['layer/merge'].merge();
 	}
 
 	fit() {
@@ -177,14 +218,17 @@ class View_kids_mode_class {
 		this.preview_shown = true;
 	}
 
-	// Four presses within 2 seconds clear the layer.
+	// Four presses within 2 seconds reset the drawing to one white layer.
 	count_delete() {
 		const now = Date.now();
 		this.delete_times = this.delete_times.filter(t => now - t < 2000);
 		this.delete_times.push(now);
 		if (this.delete_times.length >= 4) {
 			this.delete_times = [];
-			app.State.do_action(new app.Actions.Clear_layer_action(config.layer.id));
+			app.State.do_action(new app.Actions.Bundle_action('kids_clear', 'Clear', [
+				new app.Actions.Reset_layers_action(false),
+				new app.Actions.Insert_layer_action(this.base_params()),
+			]));
 		}
 	}
 }
