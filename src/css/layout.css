@@ -797,3 +797,24 @@ canvas{
 		margin-top: 1rem;
 	}
 }
+/* Kids mode: only the canvas area stays visible. */
+body.kids_mode #main_menu,
+body.kids_mode .submenu,
+body.kids_mode .sidebar_left,
+body.kids_mode .sidebar_right,
+body.kids_mode .mobile_menu,
+body.kids_mode #ruler_left,
+body.kids_mode #ruler_top {
+	display: none !important;
+}
+body.kids_mode .middle_area.has-ruler .main_wrapper {
+	top: 0;
+	left: 0;
+}
+body.kids_mode .wrapper {
+	top: 0;
+	bottom: 0;
+	grid-template-rows: 1fr;
+	grid-template-columns: 1fr;
+	grid-template-areas: "main";
+}

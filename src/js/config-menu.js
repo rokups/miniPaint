@@ -194,6 +194,10 @@ const menuDefinition = [
 			{
 				name: 'Full Screen',
 				target: 'view/full_screen.fs'
+			},
+			{
+				name: 'Kids Mode',
+				target: 'view/kids_mode.toggle'
 			}
 		]
 	},
