@@ -3,9 +3,13 @@ import config from './../../config.js';
 import Base_tools_class from './../../core/base-tools.js';
 import Helper_class from './../../libs/helpers.js';
 
-const tools = ['pencil', 'brush', 'blur'];
-const palette = ['#000000', '#ffffff', '#ff0000', '#ffa500', '#ffff00', '#008000',
-	'#00ffff', '#0000ff', '#800080', '#ffc0cb', '#8b4513', '#808080'];
+const tools = ['pencil', 'brush', 'blur', 'fill'];
+// Color grid, one array for each row. All rows have the same length.
+const palette = [
+	['#000000', '#808080', '#ffffff', '#8b4513'],
+	['#ff0000', '#ffa500', '#ffff00', '#ffc0cb'],
+	['#008000', '#00ffff', '#0000ff', '#800080'],
+];
 
 class View_kids_mode_class {
 
@@ -92,11 +96,17 @@ class View_kids_mode_class {
 		else if (code == 'NumpadSubtract' || key == '-') {
 			this.change_size(-1);
 		}
-		else if (code == 'ArrowRight' || code == 'ArrowDown') {
-			this.change_color(1);
+		else if (code == 'ArrowRight') {
+			this.change_color(0, 1);
 		}
-		else if (code == 'ArrowLeft' || code == 'ArrowUp') {
-			this.change_color(-1);
+		else if (code == 'ArrowLeft') {
+			this.change_color(0, -1);
+		}
+		else if (code == 'ArrowDown') {
+			this.change_color(1, 0);
+		}
+		else if (code == 'ArrowUp') {
+			this.change_color(-1, 0);
 		}
 		else if (key == 'Delete' || code == 'NumpadDecimal') {
 			// A held key must not count as several presses.
@@ -134,18 +144,28 @@ class View_kids_mode_class {
 		this.show_preview();
 	}
 
-	change_color(direction) {
-		const index = palette.indexOf(String(config.COLOR).toLowerCase());
-		const next = (index + direction + palette.length) % palette.length;
-		app.GUI.GUI_colors.set_color({ hex: palette[next] });
-		this.show_preview(palette[next]);
+	// Move in the color grid. Rows and columns wrap around.
+	change_color(row_step, col_step) {
+		const rows = palette.length;
+		const cols = palette[0].length;
+		const flat = palette.flat();
+		const index = Math.max(0, flat.indexOf(String(config.COLOR).toLowerCase()));
+		const row = (Math.floor(index / cols) + row_step + rows) % rows;
+		const col = (index % cols + col_step + cols) % cols;
+		const hex = palette[row][col];
+		app.GUI.GUI_colors.set_color({ hex: hex });
+		this.show_preview(hex);
 	}
 
 	// Reuse the #mouse cursor element. It does not change layer data.
 	show_preview(color = '') {
-		const size = config.TOOL && config.TOOL.attributes && config.TOOL.attributes.size;
+		let size = config.TOOL && config.TOOL.attributes && config.TOOL.attributes.size;
 		if (size === undefined) {
-			return;
+			if (!color) {
+				return;
+			}
+			// Tools without a size (fill) show a 30 px color circle.
+			size = 30 / config.ZOOM;
 		}
 		const mouse = config.mouse;
 		const x = mouse && mouse.x !== undefined ? mouse.x : config.WIDTH / 2;
