@@ -813,8 +813,32 @@ body.kids_mode .middle_area.has-ruler .main_wrapper {
 }
 body.kids_mode .wrapper {
 	top: 0;
-	bottom: 0;
+	bottom: 2vh;
 	grid-template-rows: 1fr;
 	grid-template-columns: 1fr;
 	grid-template-areas: "main";
+}
+/* The white ring keeps the circle visible on dark paint. */
+body.kids_mode #mouse.circle {
+	border-color: #000;
+	box-shadow: 0 0 0 1px #fff;
+}
+#kids_palette {
+	display: none;
+}
+body.kids_mode #kids_palette {
+	display: flex;
+	position: fixed;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	height: 2vh;
+	pointer-events: none;
+}
+#kids_palette div {
+	flex: 1;
+}
+#kids_palette .selected {
+	border: 2px solid #000;
+	box-shadow: inset 0 0 0 2px #fff;
 }

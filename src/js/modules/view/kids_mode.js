@@ -4,11 +4,14 @@ import Base_tools_class from './../../core/base-tools.js';
 import Helper_class from './../../libs/helpers.js';
 
 const tools = ['brush', 'pencil', 'fill', 'blur'];
-// Color grid, one array for each row. All rows have the same length.
+// Left and right arrows move through this list.
 const palette = [
-	['#000000', '#808080', '#ffffff', '#8b4513'],
-	['#ff0000', '#ffa500', '#ffff00', '#ffc0cb'],
-	['#008000', '#00ffff', '#0000ff', '#800080'],
+	'#000000', '#404040', '#808080', '#c0c0c0', '#ffffff',
+	'#4a2508', '#8b4513', '#d2a679', '#ffdbac',
+	'#800000', '#ff0000', '#ff7f7f', '#ff6600', '#ffa500', '#ffd700', '#ffff00', '#ffffa0',
+	'#b0ff00', '#32cd32', '#008000', '#004d00', '#98fb98',
+	'#008080', '#00ffff', '#87ceeb', '#1e90ff', '#0000ff', '#000080',
+	'#4b0082', '#800080', '#b266ff', '#ff00ff', '#ff1493', '#ffc0cb',
 ];
 
 class View_kids_mode_class {
@@ -18,19 +21,39 @@ class View_kids_mode_class {
 		this.Base_tools = new Base_tools_class();
 		this.active = false;
 		this.delete_times = [];
-		this.preview_shown = false;
+		this.held = false;
+		this.restarting = false;
+		this.changes = [];
+		this.stroke_start = null;
+		this.last_mouse = null;
+		this.palette_element = document.createElement('div');
+		this.palette_element.id = 'kids_palette';
+		for (const color of palette) {
+			const item = document.createElement('div');
+			item.style.background = color;
+			this.palette_element.appendChild(item);
+		}
+		document.body.appendChild(this.palette_element);
 		// Capture phase runs before the tool handlers on document.
 		window.addEventListener('keydown', (event) => this.on_key(event), { capture: true });
-		// The preview circle stays until the mouse moves.
-		// Tools that draw their own cursor set the class again after this handler.
-		window.addEventListener('mousemove', () => {
-			if (this.preview_shown) {
-				this.preview_shown = false;
-				const element = document.getElementById('mouse');
-				element.style.background = '';
-				element.className = '';
+		for (const name of ['mousedown', 'mousemove', 'mouseup']) {
+			window.addEventListener(name, (event) => this.track_mouse(event), { capture: true });
+		}
+		// No wheel zoom. This also stops the browser zoom on Ctrl + wheel.
+		window.addEventListener('wheel', (event) => {
+			if (this.active) {
+				event.preventDefault();
+				event.stopImmediatePropagation();
 			}
-		}, { capture: true });
+		}, { capture: true, passive: false });
+		// Bubble phase: draw the circle after the tools draw or hide their own cursor.
+		for (const name of ['mousemove', 'touchmove']) {
+			window.addEventListener(name, () => {
+				if (this.active) {
+					this.show_preview();
+				}
+			});
+		}
 		// Bubble phase: this runs after the tool handlers on document.
 		for (const name of ['mouseup', 'touchend']) {
 			window.addEventListener(name, () => setTimeout(() => this.merge_stroke(), 0));
@@ -57,6 +80,8 @@ class View_kids_mode_class {
 
 	set_mode(on) {
 		this.active = on;
+		// A release after an exit is not tracked.
+		this.held = false;
 		document.body.classList.toggle('kids_mode', on);
 		if (on && !document.fullscreenElement) {
 			document.documentElement.requestFullscreen().catch(() => { });
@@ -66,6 +91,13 @@ class View_kids_mode_class {
 		}
 		if (on) {
 			this.ensure_base();
+			this.mark_color();
+			this.show_preview();
+		}
+		else {
+			const element = document.getElementById('mouse');
+			element.style.background = '';
+			element.className = '';
 		}
 		// Wait for the layout change, then fit the canvas.
 		requestAnimationFrame(() => this.fit());
@@ -105,6 +137,82 @@ class View_kids_mode_class {
 		app.GUI.modules['layer/merge'].merge();
 	}
 
+	track_mouse(event) {
+		if (!this.active || !event.isTrusted) {
+			return;
+		}
+		this.last_mouse = event;
+		if (event.type == 'mousemove' || event.button != 0) {
+			return;
+		}
+		this.held = event.type == 'mousedown'
+			&& ['canvas_minipaint', 'main_wrapper'].includes(event.target.id);
+		if (this.restarting) {
+			// No stroke is open now. change() reads this.held when it is done.
+			if (this.held) {
+				this.stroke_start = event;
+			}
+			event.stopImmediatePropagation();
+		}
+	}
+
+	// Send a mouse event to the tools, at the position of the source event.
+	send_mouse(type, source) {
+		document.getElementById('canvas_minipaint').dispatchEvent(new MouseEvent(type, {
+			bubbles: true, cancelable: true, clientX: source.clientX, clientY: source.clientY,
+		}));
+	}
+
+	// Apply a color, size or tool change. A layer has one color and one size,
+	// so a change during a stroke ends the stroke and starts a new one at the same point.
+	async change(apply, split) {
+		if (this.restarting) {
+			this.changes.push(apply);
+			return;
+		}
+		if (!this.held || !split) {
+			apply();
+			return;
+		}
+		this.restarting = true;
+		this.stroke_start = this.last_mouse;
+		this.changes.push(apply);
+		try {
+			await this.end_stroke();
+			while (this.changes.length) {
+				await this.changes.shift()();
+			}
+		}
+		finally {
+			this.restarting = false;
+		}
+		// Fill acts on a press, so it waits for the next real click.
+		if (!this.active || config.TOOL.name == 'fill') {
+			return;
+		}
+		this.send_mouse('mousedown', this.stroke_start);
+		this.send_mouse('mousemove', this.last_mouse);
+		if (!this.held) {
+			this.send_mouse('mouseup', this.last_mouse);
+		}
+	}
+
+	// End the stroke and wait until its result is in the image layer.
+	async end_stroke() {
+		const history = app.State.action_history;
+		const last = history[history.length - 1];
+		const waits = config.TOOL.name != 'fill';
+		this.send_mouse('mouseup', this.last_mouse);
+		// The merge, blur and erase actions run async and add a history step when done.
+		const limit = Date.now() + 2000;
+		while (waits && app.State.action_history.at(-1) === last && Date.now() < limit) {
+			await new Promise(resolve => setTimeout(resolve, 5));
+		}
+		if (config.layer.link) {
+			await config.layer.link.decode().catch(() => { });
+		}
+	}
+
 	fit() {
 		app.GUI.prepare_canvas();
 		app.GUI.GUI_preview.zoom_auto();
@@ -122,32 +230,29 @@ class View_kids_mode_class {
 			this.set_mode(false);
 		}
 		else if (digit && digit[2] == '0') {
-			app.GUI.GUI_tools.activate_tool('erase');
+			this.change_tool('erase');
 		}
 		else if (digit) {
 			const name = tools[digit[2] - 1];
 			if (!name) {
 				return;
 			}
-			app.GUI.GUI_tools.activate_tool(name);
+			this.change_tool(name);
 		}
 		else if (code == 'NumpadAdd' || key == '+' || key == '=') {
-			this.change_size(1);
+			this.change(() => this.change_size(1), this.is_drawing_tool());
 		}
 		else if (code == 'NumpadSubtract' || key == '-') {
-			this.change_size(-1);
+			this.change(() => this.change_size(-1), this.is_drawing_tool());
 		}
 		else if (code == 'ArrowRight') {
-			this.change_color(0, 1);
+			this.change(() => this.change_color(1), this.is_drawing_tool());
 		}
 		else if (code == 'ArrowLeft') {
-			this.change_color(0, -1);
+			this.change(() => this.change_color(-1), this.is_drawing_tool());
 		}
-		else if (code == 'ArrowDown') {
-			this.change_color(1, 0);
-		}
-		else if (code == 'ArrowUp') {
-			this.change_color(-1, 0);
+		else if (code == 'ArrowDown' || code == 'ArrowUp') {
+			// No action. The select tool must not move the layer.
 		}
 		else if (key == 'Delete' || code == 'NumpadDecimal') {
 			// A held key must not count as several presses.
@@ -160,6 +265,18 @@ class View_kids_mode_class {
 		}
 		event.preventDefault();
 		event.stopImmediatePropagation();
+	}
+
+	// These tools store the color and size in the stroke layer.
+	is_drawing_tool() {
+		return ['brush', 'pencil'].includes(config.TOOL.name);
+	}
+
+	change_tool(name) {
+		this.change(async () => {
+			await app.GUI.GUI_tools.activate_tool(name);
+			this.show_preview();
+		}, name != config.TOOL.name);
 	}
 
 	change_size(direction) {
@@ -185,27 +302,25 @@ class View_kids_mode_class {
 		this.show_preview();
 	}
 
-	// Move in the color grid. Rows and columns wrap around.
-	change_color(row_step, col_step) {
-		const rows = palette.length;
-		const cols = palette[0].length;
-		const flat = palette.flat();
-		const index = Math.max(0, flat.indexOf(String(config.COLOR).toLowerCase()));
-		const row = (Math.floor(index / cols) + row_step + rows) % rows;
-		const col = (index % cols + col_step + cols) % cols;
-		const hex = palette[row][col];
+	// Move in the color list. The ends wrap around.
+	change_color(step) {
+		const index = palette.indexOf(String(config.COLOR).toLowerCase());
+		const hex = palette[(Math.max(0, index) + step + palette.length) % palette.length];
 		app.GUI.GUI_colors.set_color({ hex: hex });
+		this.mark_color();
 		this.show_preview(hex);
+	}
+
+	mark_color() {
+		const index = palette.indexOf(String(config.COLOR).toLowerCase());
+		[...this.palette_element.children].forEach((item, i) => item.classList.toggle('selected', i == index));
 	}
 
 	// Reuse the #mouse cursor element. It does not change layer data.
 	show_preview(color = '') {
 		let size = config.TOOL && config.TOOL.attributes && config.TOOL.attributes.size;
 		if (size === undefined) {
-			if (!color) {
-				return;
-			}
-			// Tools without a size (fill) show a 30 px color circle.
+			// Tools without a size (fill) show a 30 px circle.
 			size = 30 / config.ZOOM;
 		}
 		const mouse = config.mouse;
@@ -215,7 +330,6 @@ class View_kids_mode_class {
 		// show_mouse_cursor hides circles under 5 screen px, so small sizes show at 6 px.
 		this.Base_tools.show_mouse_cursor(x, y, Math.max(value, 6 / config.ZOOM), 'circle');
 		document.getElementById('mouse').style.background = color;
-		this.preview_shown = true;
 	}
 
 	// Four presses within 2 seconds reset the drawing to one white layer.
