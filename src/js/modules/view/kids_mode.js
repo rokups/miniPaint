@@ -24,7 +24,8 @@ class View_kids_mode_class {
 		this.held = false;
 		this.restarting = false;
 		this.changes = [];
-		this.stroke_start = null;
+		this.path = [];
+		this.pressed = false;
 		this.last_mouse = null;
 		this.palette_element = document.createElement('div');
 		this.palette_element.id = 'kids_palette';
@@ -56,7 +57,7 @@ class View_kids_mode_class {
 		}
 		// Bubble phase: this runs after the tool handlers on document.
 		for (const name of ['mouseup', 'touchend']) {
-			window.addEventListener(name, () => setTimeout(() => this.merge_stroke(), 0));
+			window.addEventListener(name, () => this.merge_stroke());
 		}
 		document.addEventListener('fullscreenchange', () => {
 			if (this.active && !document.fullscreenElement) {
@@ -142,17 +143,32 @@ class View_kids_mode_class {
 			return;
 		}
 		this.last_mouse = event;
-		if (event.type == 'mousemove' || event.button != 0) {
+		if (event.type == 'mousedown' && event.button == 0) {
+			this.held = ['canvas_minipaint', 'main_wrapper'].includes(event.target.id);
+			if (this.held && (this.restarting || this.is_busy())) {
+				// The tools can not start now. Record the stroke and send it later.
+				this.path = [event];
+				this.pressed = true;
+				event.stopImmediatePropagation();
+				if (!this.restarting) {
+					this.restart(false);
+				}
+			}
 			return;
 		}
-		this.held = event.type == 'mousedown'
-			&& ['canvas_minipaint', 'main_wrapper'].includes(event.target.id);
-		if (this.restarting) {
-			// No stroke is open now. change() reads this.held when it is done.
-			if (this.held) {
-				this.stroke_start = event;
+		if (this.restarting && this.held && this.path.length) {
+			this.path.push(event);
+		}
+		if (event.type == 'mouseup' && event.button == 0) {
+			this.held = false;
+			if (this.restarting) {
+				// The stroke is complete. Queue it, so the next press does not replace it.
+				const path = this.path;
+				const pressed = this.pressed;
+				this.path = [];
+				this.changes.push(() => this.send_stroke(path, pressed, true));
+				event.stopImmediatePropagation();
 			}
-			event.stopImmediatePropagation();
 		}
 	}
 
@@ -163,53 +179,65 @@ class View_kids_mode_class {
 		}));
 	}
 
-	// Apply a color, size or tool change. A layer has one color and one size,
-	// so a change during a stroke ends the stroke and starts a new one at the same point.
-	async change(apply, split) {
-		if (this.restarting) {
-			this.changes.push(apply);
-			return;
-		}
-		if (!this.held || !split) {
+	// Merge, blur, erase, fill and clear run async. A stroke that starts before they end is lost.
+	is_busy() {
+		return app.State.pending_actions > 0
+			|| (config.layer && config.layer.link && config.layer.link.complete === false);
+	}
+
+	// Apply a change. A layer has one color and one size, so a change during a stroke
+	// ends the stroke and starts a new one at the same point.
+	change(apply, split) {
+		if (!this.restarting && (!split || (!this.held && !this.is_busy()))) {
 			apply();
 			return;
 		}
-		this.restarting = true;
-		this.stroke_start = this.last_mouse;
 		this.changes.push(apply);
+		if (!this.restarting) {
+			this.path = this.held ? [this.last_mouse] : [];
+			this.pressed = false;
+			this.restart(this.held);
+		}
+	}
+
+	// End the open stroke, wait for the async actions, apply the queue, continue a held stroke.
+	async restart(end_stroke) {
+		this.restarting = true;
 		try {
-			await this.end_stroke();
-			while (this.changes.length) {
-				await this.changes.shift()();
+			if (end_stroke) {
+				this.send_mouse('mouseup', this.last_mouse);
+			}
+			while (this.is_busy() || this.changes.length) {
+				if (this.is_busy()) {
+					await new Promise(resolve => setTimeout(resolve, 5));
+				}
+				else {
+					await this.changes.shift()();
+				}
 			}
 		}
 		finally {
 			this.restarting = false;
 		}
-		// Fill acts on a press, so it waits for the next real click.
-		if (!this.active || config.TOOL.name == 'fill') {
-			return;
-		}
-		this.send_mouse('mousedown', this.stroke_start);
-		this.send_mouse('mousemove', this.last_mouse);
-		if (!this.held) {
-			this.send_mouse('mouseup', this.last_mouse);
-		}
+		const path = this.path;
+		this.path = [];
+		this.send_stroke(path, this.pressed, false);
 	}
 
-	// End the stroke and wait until its result is in the image layer.
-	async end_stroke() {
-		const history = app.State.action_history;
-		const last = history[history.length - 1];
-		const waits = config.TOOL.name != 'fill';
-		this.send_mouse('mouseup', this.last_mouse);
-		// The merge, blur and erase actions run async and add a history step when done.
-		const limit = Date.now() + 2000;
-		while (waits && app.State.action_history.at(-1) === last && Date.now() < limit) {
-			await new Promise(resolve => setTimeout(resolve, 5));
+	send_stroke(path, pressed, complete) {
+		// Fill acts on a press, so it needs a real click.
+		if (!this.active || !path.length || (config.TOOL.name == 'fill' && !pressed)) {
+			return;
 		}
-		if (config.layer.link) {
-			await config.layer.link.decode().catch(() => { });
+		this.send_mouse('mousedown', path[0]);
+		// A move at the release point would turn a dot into an empty line.
+		for (const event of path.slice(1)) {
+			if (event.type == 'mousemove') {
+				this.send_mouse('mousemove', event);
+			}
+		}
+		if (complete) {
+			this.send_mouse('mouseup', path[path.length - 1]);
 		}
 	}
 
@@ -339,10 +367,10 @@ class View_kids_mode_class {
 		this.delete_times.push(now);
 		if (this.delete_times.length >= 4) {
 			this.delete_times = [];
-			app.State.do_action(new app.Actions.Bundle_action('kids_clear', 'Clear', [
+			this.change(() => app.State.do_action(new app.Actions.Bundle_action('kids_clear', 'Clear', [
 				new app.Actions.Reset_layers_action(false),
 				new app.Actions.Insert_layer_action(this.base_params()),
-			]));
+			])), true);
 		}
 	}
 }

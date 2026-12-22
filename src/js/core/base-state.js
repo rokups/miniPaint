@@ -34,6 +34,7 @@ class Base_state_class {
 		this.action_history = [];
 		this.action_history_index = 0;
 		this.action_history_max = 50;
+		this.pending_actions = 0; // actions that are not complete
 
 		this.set_events();
 	}
@@ -58,6 +59,16 @@ class Base_state_class {
 	}
 
 	async do_action(action, options = {}) {
+		this.pending_actions++;
+		try {
+			return await this.run_action(action, options);
+		}
+		finally {
+			this.pending_actions--;
+		}
+	}
+
+	async run_action(action, options) {
 		let error_during_free = false;
 		try {
 			await action.do();

@@ -260,7 +260,8 @@ class Base_gui_class {
 		overlay_canvas.height = page_h;
 		overlay_ctx.clearRect(0, 0, page_w, page_h);
 
-		if(config.ZOOM >= 1) {
+		//kids mode scales the drawing to the screen, sharp pixels look bad there
+		if(config.ZOOM >= 1 && !document.body.classList.contains('kids_mode')) {
 			ctx.imageSmoothingEnabled = false;
 		}
 		else{
