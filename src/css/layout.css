@@ -811,9 +811,12 @@ body.kids_mode .middle_area.has-ruler .main_wrapper {
 	top: 0;
 	left: 0;
 }
+body.kids_mode .canvas_wrapper canvas {
+	border: none;
+}
 body.kids_mode .wrapper {
 	top: 0;
-	bottom: 2vh;
+	bottom: 0;
 	grid-template-rows: 1fr;
 	grid-template-columns: 1fr;
 	grid-template-areas: "main";
